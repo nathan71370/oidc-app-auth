@@ -64,6 +64,56 @@ A sign-out button is a plain form:
 <form method="post" action="/auth/logout"><button>Sign out</button></form>
 ```
 
+## Next.js (16+, App Router)
+
+The session is renewed in `proxy.ts`, because a server component cannot write
+cookies. Its matcher must cover every path that reads the session, API routes
+included.
+
+```ts
+// src/lib/auth.ts
+import { createOidcAuth, readConfig } from 'oidc-app-auth';
+export const auth = createOidcAuth({ config: readConfig(), appName: 'Notes' });
+
+// src/proxy.ts
+import { oidcProxy } from 'oidc-app-auth/next';
+import { auth } from '@/lib/auth';
+export const proxy = oidcProxy(auth, { public: (path) => path === '/offline.html' });
+export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico|icons/).*)'] };
+
+// anywhere on the server: a page, a route handler, a server action
+import { currentSession } from 'oidc-app-auth/next';
+const session = await currentSession(auth); // { status: 'ok', user, accessToken } | 'signedOut' | 'unavailable'
+```
+
+The proxy serves `/auth/login`, `/auth/callback` and `/auth/logout` itself: no
+route file is needed. `currentSession` only reads; treat anything but `ok` as
+"not signed in" (it can only happen on a path the matcher or `public` lets
+through).
+
+## node:http
+
+```ts
+import http from 'node:http';
+import { createOidcAuth, readConfig } from 'oidc-app-auth';
+import { nodeAuth, checkNode } from 'oidc-app-auth/node';
+
+const auth = createOidcAuth({ config: readConfig(), appName: 'Notes' });
+const guard = nodeAuth(auth, { public: (path) => path === '/api/health' });
+
+const server = http.createServer(async (req, res) => {
+  const visitor = await guard(req, res);
+  if (!visitor) return;            // it answered: a sign-in route, a redirect, 401 or 503
+  res.end(`hello ${visitor.user?.name}`);
+});
+
+// A WebSocket upgrade has no response to carry cookies: read only.
+server.on('upgrade', async (req, socket) => {
+  const check = await checkNode(auth, req);
+  if (check.status !== 'ok') return socket.destroy();
+});
+```
+
 ## Any other server
 
 The core speaks the Fetch API (`Request` in, `Response` out):
@@ -101,7 +151,7 @@ session, or clears a dead one.
 Not on npm: pin a tag from GitHub.
 
 ```json
-{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.1.0" } }
+{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.2.0" } }
 ```
 
 The repository ships the compiled `dist/`, so nothing is built at install time.
