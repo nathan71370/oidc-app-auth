@@ -15,7 +15,10 @@ function proxyWith(check: SessionCheck, options?: Parameters<typeof oidcProxy>[1
     loginPath: (next) => (next && next !== '/' ? `/auth/login?next=${encodeURIComponent(next)}` : '/auth/login'),
     async handle(request) {
       seen.push(request.url);
-      return new URL(request.url).pathname === '/auth/login' ? new Response(null, { status: 302, headers: { location: 'https://id.example.com/authorize' } }) : null;
+      const path = new URL(request.url).pathname;
+      if (path === '/auth/login') return new Response(null, { status: 302, headers: { location: 'https://id.example.com/authorize' } });
+      if (path === '/auth/callback') return new Response(null, { status: 302, headers: { location: '/cellar?rack=2', 'set-cookie': 's=1; Path=/' } });
+      return null;
     },
     async check() {
       return check;
@@ -73,4 +76,11 @@ test('provider unreachable: 503 for pages and API', async () => {
   assert.equal(page.status, 503);
   assert.match(await page.text(), /Sign-in unavailable/);
   assert.equal((await p.run('/api/wines')).status, 503);
+});
+
+test('a redirect of the sign-in routes to a local path is made absolute (Next refuses relative ones)', async () => {
+  const res = await proxyWith({ status: 'signedOut', setCookies: [] }).run('/auth/callback?code=x');
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), 'https://notes.example.com/cellar?rack=2');
+  assert.deepEqual(res.headers.getSetCookie(), ['s=1; Path=/']);
 });

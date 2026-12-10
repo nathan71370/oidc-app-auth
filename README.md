@@ -151,7 +151,7 @@ session, or clears a dead one.
 Not on npm: pin a tag from GitHub.
 
 ```json
-{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.2.0" } }
+{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.2.1" } }
 ```
 
 The repository ships the compiled `dist/`, so nothing is built at install time.

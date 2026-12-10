@@ -27,7 +27,14 @@ export function oidcProxy(auth: OidcAuth, options: NextAuthOptions = {}): (reque
   return async (incoming) => {
     const request = publicRequest(auth, incoming);
     const own = await auth.handle(request);
-    if (own) return own;
+    if (own) {
+      // Next refuses a relative `Location` from the proxy; the core answers with local paths.
+      const location = own.headers.get('location');
+      if (!location?.startsWith('/')) return own;
+      const headers = new Headers(own.headers);
+      headers.set('location', new URL(location, auth.config.appUrl).href);
+      return new Response(own.body, { status: own.status, headers });
+    }
 
     const check = await auth.check(request);
     const withCookies = <T extends Response>(response: T): T => {
