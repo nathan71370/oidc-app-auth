@@ -1,0 +1,119 @@
+# oidc-app-auth
+
+Sign-in for small self-hosted web apps through **any OpenID Connect provider**
+(Authentik, Keycloak, Authelia, Pocket ID, Zitadel…). Three routes and an
+encrypted session cookie; no database, no session store.
+
+It is a thin layer over [`openid-client`](https://github.com/panva/openid-client)
+(the certified library): authorization code flow with PKCE, state and nonce,
+as a confidential client.
+
+- `GET /auth/login?next=/path` starts the sign-in.
+- `GET /auth/callback` finishes it and opens the session.
+- `POST /auth/logout` ends the session, then goes through the provider's
+  `end_session_endpoint` when it has one.
+
+## Configuration
+
+The same variables in every app:
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `OIDC_ISSUER` | Issuer URL of the provider (its `/.well-known/openid-configuration` is read from there) | required |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | The client registered at the provider | required |
+| `APP_URL` | Public origin of the app, e.g. `https://notes.example.com` | required |
+| `OIDC_SCOPES` | Scopes to request | `openid profile email` |
+| `OIDC_GROUPS_CLAIM` | Claim holding the person's groups | `groups` |
+| `OIDC_ADMIN_GROUP` | Members of this group get `user.isAdmin` | `admin` |
+| `OIDC_ALLOWED_GROUPS` | Comma-separated; when set, only these groups (and admins) get a session. Leave unset when the provider already restricts who may use the client | — |
+
+Register at the provider:
+
+- redirect URI: `<APP_URL>/auth/callback`
+- post-logout redirect URI: `<APP_URL>/`
+
+Some providers only send groups, or only issue refresh tokens, for specific
+scopes: add them to `OIDC_SCOPES` (for example `groups`, `offline_access`).
+
+## Hono
+
+```ts
+import { Hono } from 'hono';
+import { createOidcAuth, readConfig } from 'oidc-app-auth';
+import { oidcAuth, userOf } from 'oidc-app-auth/hono';
+
+const auth = createOidcAuth({ config: readConfig(), appName: 'Notes' });
+
+const app = new Hono();
+app.get('/api/health', (c) => c.json({ ok: true })); // mounted before: stays open
+app.use('*', oidcAuth(auth));
+app.get('/api/me', (c) => c.json(userOf(c)));
+```
+
+- A page without a session is redirected to `/auth/login?next=…` and comes back
+  to the same page. An API call (under `/api/` by default) gets
+  `401 {"error":"signed_out","loginUrl":"/auth/login"}` instead: reload the page
+  once from the client.
+- `oidcAuth(auth, { public: (path) => … })` serves some paths to everyone;
+  `userOf(c)` is then `undefined` for an anonymous visitor.
+- `accessTokenOf(c)` gives the provider's access token, to call its API.
+
+A sign-out button is a plain form:
+
+```html
+<form method="post" action="/auth/logout"><button>Sign out</button></form>
+```
+
+## Any other server
+
+The core speaks the Fetch API (`Request` in, `Response` out):
+
+```ts
+const own = await auth.handle(request);   // a Response for /auth/*, else null
+const check = await auth.check(request);  // { status: 'ok', user, accessToken, setCookies } | 'signedOut' | 'unavailable'
+```
+
+Always send `check.setCookies` with your response: it carries a renewed
+session, or clears a dead one.
+
+## How sessions behave
+
+- The session lives in a cookie (`__Host-app_session`: `HttpOnly`, `Secure`,
+  `SameSite=Lax`, no `Domain`), encrypted with a key derived from the client
+  secret. It holds the person's identity and the provider's tokens. Rotating
+  the client secret ends every session.
+- **The provider stays in charge.** When the access token expires, the session
+  is renewed with the refresh token, which also brings the current name and
+  groups. If the provider refuses (account disabled, access removed, signed
+  out there), the session ends. With short-lived access tokens, a decision
+  taken at the provider reaches the app within minutes.
+- **Provider unreachable:** sessions hold until their access token expires;
+  after that requests get a 503 "try again" answer. Nobody is signed out, and
+  nobody is redirected to a provider that is down.
+- Requests arriving together renew once. Very large tokens that would not fit
+  in a cookie are dropped (ID token first, then access token); sign-out then
+  asks the provider without a hint.
+- On plain `http://localhost` (development) the cookies lose the `__Host-`
+  prefix and `Secure`.
+
+## Install
+
+Not on npm: pin a tag from GitHub.
+
+```json
+{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.1.0" } }
+```
+
+The repository ships the compiled `dist/`, so nothing is built at install time.
+
+## Development
+
+```bash
+npm install
+npm test          # node --test, TypeScript run directly (Node ≥ 22.18)
+npm run build     # writes dist/
+```
+
+## License
+
+MIT

@@ -1,0 +1,29 @@
+{
+  "name": "oidc-app-auth",
+  "version": "0.1.0",
+  "description": "Sign-in for small self-hosted web apps through any OpenID Connect provider: three routes and an encrypted session cookie, for Hono and any Fetch-API server.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./hono": { "types": "./dist/hono.d.ts", "default": "./dist/hono.js" }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "jose": "^6.0.0",
+    "openid-client": "^6.0.0"
+  },
+  "peerDependencies": { "hono": ">=4" },
+  "peerDependenciesMeta": { "hono": { "optional": true } },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "hono": "^4.0.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
+    "strict": true, "noUncheckedIndexedAccess": true, "skipLibCheck": true,
+    "allowImportingTsExtensions": true, "rewriteRelativeImportExtensions": true,
+    "declaration": true, "outDir": "dist", "rootDir": "src", "types": ["node"],
+    "erasableSyntaxOnly": true, "verbatimModuleSyntax": true
+  },
+  "include": ["src"]
+}
