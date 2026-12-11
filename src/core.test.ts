@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createOidcAuth, type OidcAuth } from './core.ts';
+import { createOidcAuth, type OidcAuth, type OidcAuthOptions } from './core.ts';
 import { readConfig } from './config.ts';
 import { GrantRefused, SignInRefused, type Provider, type TokenSet } from './provider.ts';
 
@@ -22,7 +22,7 @@ const tokens = (over: Partial<TokenSet> = {}): TokenSet => ({
 
 type Calls = { exchange: unknown[]; refresh: string[] };
 
-function setup(over: Partial<Provider> = {}, configOver: Partial<typeof config> = {}) {
+function setup(over: Partial<Provider> = {}, configOver: Partial<typeof config> = {}, optionsOver: Partial<OidcAuthOptions> = {}) {
   let now = 1_800_000_000_000;
   const calls: Calls = { exchange: [], refresh: [] };
   const provider: Provider = {
@@ -45,7 +45,7 @@ function setup(over: Partial<Provider> = {}, configOver: Partial<typeof config> 
     },
     ...over,
   };
-  const auth = createOidcAuth({ config: { ...config, ...configOver }, provider, now: () => now });
+  const auth = createOidcAuth({ config: { ...config, ...configOver }, provider, now: () => now, ...optionsOver });
   return { auth, calls, advance: (ms: number) => (now += ms) };
 }
 
@@ -117,7 +117,7 @@ test('callback checks the answer, opens a session and returns to the page asked 
   assert.equal(check.status, 'ok');
   assert.ok(check.status === 'ok');
   assert.deepEqual(check.user, {
-    sub: 'u-42', name: 'Ada', email: 'ada@example.com', picture: 'https://id.example.com/a.png', groups: ['friends'], isAdmin: false,
+    sub: 'u-42', name: 'Ada', email: 'ada@example.com', emailVerified: false, picture: 'https://id.example.com/a.png', groups: ['friends'], isAdmin: false,
   });
   assert.equal(check.accessToken, 'at1');
   assert.deepEqual(check.setCookies, []);
@@ -395,4 +395,195 @@ test('a session too large for a cookie drops the ID token, then the access token
   const check = await auth.check(jar.request('/'));
   assert.ok(check.status === 'ok');
   assert.equal(check.accessToken, undefined);
+});
+
+/** Starts a silent sign-in, then plays the provider's answer. */
+async function silentSignIn(auth: OidcAuth, answer = 'code=abc&state=st', jar = new Jar()) {
+  const start = (await auth.handle(jar.request(auth.loginPath('/board?x=1', { silent: true }))))!;
+  jar.apply(start.headers.getSetCookie());
+  const back = (await auth.handle(jar.request(`/auth/callback?${answer}`)))!;
+  jar.apply(back.headers.getSetCookie());
+  return { jar, start, back };
+}
+
+const wentBackQuietly = (back: Response, jar: Jar) => {
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get('location'), '/board?x=1');
+  assert.equal(back.headers.get('cache-control'), 'no-store');
+  assert.ok(!jar.cookies.has('__Host-app_session'), 'no session is opened');
+  assert.ok(!jar.cookies.has('__Host-oidc_tx'), 'the sign-in cookie is cleared');
+  assert.ok(!back.headers.getSetCookie().some((c) => c.startsWith('__Host-app_session=')));
+};
+
+test('loginPath builds the silent address, and the usual one is unchanged', () => {
+  const { auth } = setup();
+  assert.equal(auth.loginPath(), '/auth/login');
+  assert.equal(auth.loginPath('/'), '/auth/login');
+  assert.equal(auth.loginPath('/board?x=1'), '/auth/login?next=%2Fboard%3Fx%3D1');
+  assert.equal(auth.loginPath('/board', {}), '/auth/login?next=%2Fboard');
+  assert.equal(auth.loginPath('/board?x=1', { silent: true }), '/auth/login?silent=1&next=%2Fboard%3Fx%3D1');
+  assert.equal(auth.loginPath(undefined, { silent: true }), '/auth/login?silent=1');
+  assert.equal(auth.loginPath('//evil.example', { silent: true }), '/auth/login?silent=1');
+});
+
+test('a silent sign-in asks the provider with prompt=none, an ordinary one does not', async () => {
+  const asked: unknown[] = [];
+  const { auth } = setup({
+    async authorizationUrl(p) {
+      asked.push(p.prompt);
+      return 'https://id.example.com/authorize';
+    },
+  });
+  await auth.handle(new Request('https://notes.example.com/auth/login?silent=1&next=/board'));
+  await auth.handle(new Request('https://notes.example.com/auth/login?next=/board'));
+  await auth.handle(new Request('https://notes.example.com/auth/login?silent=0'));
+  assert.deepEqual(asked, ['none', undefined, undefined]);
+});
+
+test('a silent sign-in that succeeds opens a session like any other', async () => {
+  const { auth } = setup();
+  const { jar, back } = await silentSignIn(auth);
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get('location'), '/board?x=1');
+  assert.ok(!jar.cookies.has('__Host-oidc_tx'));
+  const check = await auth.check(jar.request('/board'));
+  assert.ok(check.status === 'ok');
+  assert.equal(check.user.sub, 'u-42');
+});
+
+test('a silent sign-in with nobody signed in at the provider just goes back', async () => {
+  const { auth, calls } = setup();
+  const { jar, back } = await silentSignIn(auth, 'error=login_required&state=st');
+  wentBackQuietly(back, jar);
+  assert.equal(calls.exchange.length, 0);
+  const denied = await silentSignIn(auth, 'error=access_denied&state=st');
+  wentBackQuietly(denied.back, denied.jar);
+});
+
+test('a silent sign-in never shows a failure: refused, unreachable, no subject, outside the groups', async () => {
+  const refused = setup({ async exchange() { throw new SignInRefused('invalid_grant'); } });
+  const unreachable = setup({ async exchange() { throw new TypeError('fetch failed'); } });
+  const nobody = setup({ async exchange() { return tokens({ claims: { name: 'Nobody' } }); } });
+  const outside = setup({}, { allowedGroups: ['family'] });
+  // Even with an error page of the app's own: silent means silent.
+  const withErrorPath = setup({ async exchange() { throw new SignInRefused('invalid_grant'); } }, {}, { errorPath: '/sign-in-error' });
+  for (const { auth } of [refused, unreachable, nobody, outside, withErrorPath]) {
+    const { jar, back } = await silentSignIn(auth);
+    wentBackQuietly(back, jar);
+  }
+});
+
+test('a silent sign-in goes back when the provider cannot even be asked', async () => {
+  const down = { async authorizationUrl(): Promise<string> { throw new TypeError('fetch failed'); } };
+  const { auth } = setup(down);
+  const res = (await auth.handle(new Request('https://notes.example.com/auth/login?silent=1&next=/board')))!;
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/board');
+  // An ordinary sign-in fails as before.
+  await assert.rejects(setup(down).auth.handle(new Request('https://notes.example.com/auth/login?next=/board')), TypeError);
+});
+
+test('silent is a property of the sign-in under way, not of the callback address', async () => {
+  const { auth } = setup();
+  const jar = new Jar();
+  jar.apply((await auth.handle(jar.request('/auth/login?next=/board')))!.headers.getSetCookie());
+  const res = (await auth.handle(jar.request('/auth/callback?error=login_required&state=st&silent=1')))!;
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /login_required/);
+});
+
+test('emailVerified is true only for an explicit true, and absent without an email', async () => {
+  const verifiedAs = async (claims: Record<string, unknown>) => {
+    const { auth } = setup({ async exchange() { return tokens({ claims: { sub: 'u-1', ...claims } }); } });
+    const { jar } = await signIn(auth);
+    const check = await auth.check(jar.request('/'));
+    assert.ok(check.status === 'ok');
+    return check.user;
+  };
+  assert.equal((await verifiedAs({ email: 'ada@example.com', email_verified: true })).emailVerified, true);
+  assert.equal((await verifiedAs({ email: 'ada@example.com', email_verified: false })).emailVerified, false);
+  assert.equal((await verifiedAs({ email: 'ada@example.com' })).emailVerified, false);
+  assert.equal((await verifiedAs({ email: 'ada@example.com', email_verified: 'true' })).emailVerified, false);
+  assert.equal((await verifiedAs({ email: 'ada@example.com', email_verified: 1 })).emailVerified, false);
+  const noEmail = await verifiedAs({ email_verified: true });
+  assert.equal(noEmail.emailVerified, undefined);
+  assert.ok(!('emailVerified' in noEmail));
+});
+
+test('emailVerified is kept by a renewal without an ID token and follows one that has it', async () => {
+  const verified = { sub: 'u-42', name: 'Ada', email: 'ada@example.com', email_verified: true };
+  const kept = setup({
+    async exchange() { return tokens({ claims: verified }); },
+    async refresh() { return { accessToken: 'at2', expiresInSeconds: 300 }; },
+  });
+  const { jar } = await signIn(kept.auth);
+  kept.advance(301_000);
+  const check = await kept.auth.check(jar.request('/'));
+  assert.ok(check.status === 'ok');
+  assert.equal(check.setCookies.length, 1, 'the session was renewed');
+  assert.equal(check.user.emailVerified, true);
+  jar.apply(check.setCookies);
+  const after = await kept.auth.check(jar.request('/'));
+  assert.ok(after.status === 'ok');
+  assert.equal(after.user.emailVerified, true, 'and it is in the renewed cookie');
+
+  const changed = setup({
+    async exchange() { return tokens({ claims: verified }); },
+    async refresh() { return tokens({ claims: { ...verified, email_verified: false } }); },
+  });
+  const second = await signIn(changed.auth);
+  changed.advance(301_000);
+  const renewed = await changed.auth.check(second.jar.request('/'));
+  assert.ok(renewed.status === 'ok');
+  assert.equal(renewed.user.emailVerified, false);
+});
+
+test('with errorPath, a failed sign-in is sent to the app’s own page with the code', async () => {
+  const at = { errorPath: '/sign-in-error' };
+  const { auth } = setup({}, {}, at);
+  const jar = new Jar();
+  jar.apply((await auth.handle(jar.request('/auth/login')))!.headers.getSetCookie());
+  const res = (await auth.handle(jar.request('/auth/callback?error=access_denied&state=st')))!;
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/sign-in-error?error=access_denied');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  jar.apply(res.headers.getSetCookie());
+  assert.ok(!jar.cookies.has('__Host-oidc_tx'), 'the sign-in cookie is cleared');
+  assert.ok(!jar.cookies.has('__Host-app_session'));
+
+  const location = async (s: ReturnType<typeof setup>) => (await signIn(s.auth)).back.headers.get('location');
+  assert.equal(await location(setup({ async exchange() { throw new SignInRefused('invalid_grant'); } }, {}, at)), '/sign-in-error?error=invalid_grant');
+  assert.equal(await location(setup({ async exchange() { throw new TypeError('fetch failed'); } }, {}, at)), '/sign-in-error?error=provider_unreachable');
+  assert.equal(await location(setup({ async exchange() { return tokens({ claims: {} }); } }, {}, at)), '/sign-in-error?error=no_subject');
+  assert.equal(await location(setup({}, { allowedGroups: ['family'] }, at)), '/sign-in-error?error=not_in_allowed_groups');
+  assert.equal(await location(setup({}, {}, at)), '/board?x=1', 'a sign-in that works is untouched');
+});
+
+test('the code given to errorPath is encoded and cut at 80 characters', async () => {
+  const { auth } = setup({}, {}, { errorPath: '/sign-in-error' });
+  const jar = new Jar();
+  jar.apply((await auth.handle(jar.request('/auth/login')))!.headers.getSetCookie());
+  const odd = (await auth.handle(jar.request('/auth/callback?error=a%26b%3Dc%20%3Cd%3E&state=st')))!;
+  assert.equal(odd.headers.get('location'), '/sign-in-error?error=a%26b%3Dc%20%3Cd%3E');
+  jar.apply((await auth.handle(jar.request('/auth/login')))!.headers.getSetCookie());
+  const long = (await auth.handle(jar.request(`/auth/callback?error=${'e'.repeat(200)}&state=st`)))!;
+  assert.equal(long.headers.get('location'), `/sign-in-error?error=${'e'.repeat(80)}`);
+});
+
+test('errorPath must be a local path', () => {
+  for (const errorPath of ['https://evil.example/oops', '//evil.example', '/\\evil.example', 'sign-in-error', '']) {
+    assert.throws(() => setup({}, {}, { errorPath }), /errorPath/, errorPath);
+  }
+  assert.doesNotThrow(() => setup({}, {}, { errorPath: '/sign-in-error' }));
+});
+
+test('endSessionCookies ends the session of this app only', async () => {
+  const { auth } = setup();
+  const { jar } = await signIn(auth);
+  const lines = auth.endSessionCookies();
+  assert.deepEqual(lines, ['__Host-app_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax']);
+  jar.apply(lines);
+  assert.equal((await auth.check(jar.request('/'))).status, 'signedOut');
+  const local = setup({}, { appUrl: 'http://localhost:3000', redirectUri: 'http://localhost:3000/auth/callback' });
+  assert.deepEqual(local.auth.endSessionCookies(), ['app_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax']);
 });

@@ -7,6 +7,8 @@ export interface User {
   sub: string;
   name: string;
   email?: string;
+  /** Whether the provider vouches for `email` (`email_verified` exactly `true`); undefined without an email. */
+  emailVerified?: boolean;
   picture?: string;
   groups: string[];
   isAdmin: boolean;
@@ -25,8 +27,16 @@ export interface OidcAuth {
   handle(request: Request): Promise<Response | null>;
   /** Who is making this request. */
   check(request: Request): Promise<SessionCheck>;
-  /** Address that signs in and comes back to `next` (a path of this app). */
-  loginPath(next?: string): string;
+  /**
+   * Address that signs in and comes back to `next` (a path of this app). With `silent`, the
+   * provider shows nothing: the person comes back signed in, or simply comes back.
+   */
+  loginPath(next?: string, options?: { silent?: boolean }): string;
+  /**
+   * The `Set-Cookie` line(s) that end this app's own session, without contacting the provider:
+   * for an app that must refuse a signed-in person after the fact.
+   */
+  endSessionCookies(): string[];
 }
 
 export interface OidcAuthOptions {
@@ -38,6 +48,11 @@ export interface OidcAuthOptions {
   sessionMaxAge?: number;
   /** Name shown on the error pages. */
   appName?: string;
+  /**
+   * A page of this app (a local path such as `/sign-in-error`) that replaces the built-in
+   * error page: a failed sign-in is redirected to `<errorPath>?error=<code>`.
+   */
+  errorPath?: string;
 }
 
 interface Session {
@@ -83,6 +98,10 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   const sessions = sealer(config.clientSecret, 'session');
   const transactions = sealer(config.clientSecret, 'sign-in');
   const seconds = () => Math.floor(now() / 1000);
+  const { errorPath } = options;
+  if (errorPath !== undefined && localPath(errorPath) !== errorPath) {
+    throw new Error('oidc-app-auth: errorPath must be a local path such as /sign-in-error');
+  }
 
   const cookie = (name: string, value: string, maxAge: number) =>
     `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly${secure ? '; Secure' : ''}; SameSite=Lax`;
@@ -98,6 +117,8 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
       sub,
       name: text(claims.name) ?? text(claims.preferred_username) ?? text(claims.nickname) ?? email?.split('@')[0] ?? sub,
       email,
+      // Only an explicit `true` counts: a missing or oddly typed claim proves nothing.
+      ...(email ? { emailVerified: claims.email_verified === true } : {}),
       picture: text(claims.picture),
       groups,
       isAdmin: groups.includes(config.adminGroup),
@@ -149,6 +170,7 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   }
 
   function errorPage(request: Request, status: number, code: string): Response {
+    if (errorPath) return redirect(`${errorPath}?error=${encodeURIComponent(code.slice(0, 80))}`, 302, [clear(TX)]);
     const fr = /^fr\b/i.test(request.headers.get('accept-language') ?? '');
     const denied = status === 403;
     const title = denied ? (fr ? 'Accès refusé' : 'Access denied') : fr ? 'Connexion impossible' : 'Sign-in failed';
@@ -172,18 +194,29 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
   }
 
   async function login(url: URL): Promise<Response> {
+    const next = localPath(url.searchParams.get('next'));
+    const silent = url.searchParams.get('silent') === '1';
     const secrets = await provider.newSecrets();
     const tx = await transactions.seal(
-      { state: secrets.state, nonce: secrets.nonce, verifier: secrets.codeVerifier, next: localPath(url.searchParams.get('next')) },
+      { state: secrets.state, nonce: secrets.nonce, verifier: secrets.codeVerifier, next, ...(silent ? { silent: true } : {}) },
       seconds() + TX_MAX_AGE,
     );
-    const to = await provider.authorizationUrl({
-      redirectUri: config.redirectUri,
-      scope: config.scopes,
-      state: secrets.state,
-      nonce: secrets.nonce,
-      codeChallenge: secrets.codeChallenge,
-    });
+    let to: string;
+    try {
+      to = await provider.authorizationUrl({
+        redirectUri: config.redirectUri,
+        scope: config.scopes,
+        state: secrets.state,
+        nonce: secrets.nonce,
+        codeChallenge: secrets.codeChallenge,
+        ...(silent ? { prompt: 'none' as const } : {}),
+      });
+    } catch (err) {
+      if (!silent) throw err;
+      // A silent sign-in never shows a failure, not even a provider that is down.
+      console.error('[oidc-app-auth] the provider could not be reached for a silent sign-in:', err);
+      return redirect(next, 302, [clear(TX)]);
+    }
     return redirect(to, 302, [cookie(TX, tx, TX_MAX_AGE)]);
   }
 
@@ -191,8 +224,12 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
     const tx = await transactions.open(readCookie(request, TX), seconds());
     // No sign-in under way (cookie expired, link opened twice): start again.
     if (!tx) return redirect('/auth/login', 302, []);
+    // A silent sign-in that fails, for whatever reason, just goes back where it came from:
+    // no page, no session. `login_required` is the ordinary case (nobody signed in there).
+    const fail = (status: number, code: string): Response =>
+      tx.silent === true ? redirect(localPath(String(tx.next)), 302, [clear(TX)]) : errorPage(request, status, code);
     const error = url.searchParams.get('error');
-    if (error) return errorPage(request, error === 'access_denied' ? 403 : 400, error);
+    if (error) return fail(error === 'access_denied' ? 403 : 400, error);
 
     let tokens: TokenSet;
     try {
@@ -204,13 +241,13 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
         codeVerifier: String(tx.verifier),
       });
     } catch (err) {
-      if (err instanceof SignInRefused) return errorPage(request, 400, err.code);
+      if (err instanceof SignInRefused) return fail(400, err.code);
       console.error('[oidc-app-auth] the provider could not be reached during sign-in:', err);
-      return errorPage(request, 502, 'provider_unreachable');
+      return fail(502, 'provider_unreachable');
     }
     const session = sessionFrom(tokens);
-    if (!session) return errorPage(request, 400, 'no_subject');
-    if (!allowed(session.user)) return errorPage(request, 403, 'not_in_allowed_groups');
+    if (!session) return fail(400, 'no_subject');
+    if (!allowed(session.user)) return fail(403, 'not_in_allowed_groups');
     return redirect(localPath(String(tx.next)), 302, [await sessionCookie(session), clear(TX)]);
   }
 
@@ -230,7 +267,14 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
 
   return {
     config,
-    loginPath: (next) => (next && localPath(next) !== '/' ? `/auth/login?next=${encodeURIComponent(localPath(next))}` : '/auth/login'),
+    loginPath(next, pathOptions) {
+      const query = [
+        ...(pathOptions?.silent ? ['silent=1'] : []),
+        ...(next && localPath(next) !== '/' ? [`next=${encodeURIComponent(localPath(next))}`] : []),
+      ];
+      return query.length ? `/auth/login?${query.join('&')}` : '/auth/login';
+    },
+    endSessionCookies: () => [clear(SESSION)],
 
     async handle(request) {
       const url = new URL(request.url);

@@ -8,7 +8,8 @@ It is a thin layer over [`openid-client`](https://github.com/panva/openid-client
 (the certified library): authorization code flow with PKCE, state and nonce,
 as a confidential client.
 
-- `GET /auth/login?next=/path` starts the sign-in.
+- `GET /auth/login?next=/path` starts the sign-in. With `silent=1` it asks
+  the provider without showing anything (see [Silent sign-in](#silent-sign-in)).
 - `GET /auth/callback` finishes it and opens the session.
 - `POST /auth/logout` ends the session, then goes through the provider's
   `end_session_endpoint` when it has one.
@@ -126,6 +127,37 @@ const check = await auth.check(request);  // { status: 'ok', user, accessToken, 
 Always send `check.setCookies` with your response: it carries a renewed
 session, or clears a dead one.
 
+## Silent sign-in
+
+`GET /auth/login?silent=1&next=/path` (built by
+`auth.loginPath('/path', { silent: true })`) asks the provider with
+`prompt=none`: someone already signed in there comes back with a session,
+without seeing a single screen. Anyone else simply comes back to `next` with
+no session: a silent sign-in never shows an error page, whatever went wrong.
+
+It suits a public page that wants to recognise its regulars. Send a visitor
+there once only (remember the attempt in a cookie or a query parameter), or a
+visitor who is not signed in would be sent back and forth forever.
+
+## Options
+
+`createOidcAuth({ config, … })` also takes:
+
+| Option | Purpose | Default |
+| --- | --- | --- |
+| `appName` | Name shown on the built-in error pages | — |
+| `errorPath` | A page of the app (a local path such as `/sign-in-error`) shown instead of the built-in error page: a failed sign-in is redirected to `<errorPath>?error=<code>`, where the code is the provider's (`access_denied`…) or one of `provider_unreachable`, `no_subject`, `not_in_allowed_groups`, `invalid_response`. Keep that page reachable without a session | built-in page |
+| `sessionMaxAge` | How long a session may live between sign-ins, in seconds | 30 days |
+| `provider` | Your own implementation of `Provider` | the one at `OIDC_ISSUER` |
+
+`user.emailVerified` is `true` only when the ID token says
+`email_verified: true`, `false` for any other email, and absent when there is
+no email. Check it before trusting `user.email` to identify someone.
+
+To turn away someone who is signed in (a rule the app decides after the
+fact), send `auth.endSessionCookies()` as `Set-Cookie` headers: they end the
+app's own session and leave the provider's alone.
+
 ## How sessions behave
 
 - The session lives in a cookie (`__Host-app_session`: `HttpOnly`, `Secure`,
@@ -151,7 +183,7 @@ session, or clears a dead one.
 Not on npm: pin a tag from GitHub.
 
 ```json
-{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.2.1" } }
+{ "dependencies": { "oidc-app-auth": "github:nathan71370/oidc-app-auth#v0.3.0" } }
 ```
 
 The repository ships the compiled `dist/`, so nothing is built at install time.

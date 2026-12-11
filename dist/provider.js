@@ -62,6 +62,7 @@ export function openidProvider(config) {
                 nonce: p.nonce,
                 code_challenge: p.codeChallenge,
                 code_challenge_method: 'S256',
+                ...(p.prompt ? { prompt: p.prompt } : {}),
             })
                 .toString();
         },

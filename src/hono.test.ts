@@ -12,6 +12,7 @@ function appWith(check: SessionCheck, options?: Parameters<typeof oidcAuth>[1]) 
   const auth: OidcAuth = {
     config,
     loginPath: (next) => (next && next !== '/' ? `/auth/login?next=${encodeURIComponent(next)}` : '/auth/login'),
+    endSessionCookies: () => [],
     async handle(request) {
       return new URL(request.url).pathname === '/auth/login' ? new Response('to the provider', { status: 302 }) : null;
     },

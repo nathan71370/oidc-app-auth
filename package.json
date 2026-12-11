@@ -1,6 +1,6 @@
 {
   "name": "oidc-app-auth",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Sign-in for small self-hosted web apps through any OpenID Connect provider: three routes and an encrypted session cookie, for Hono, Next.js, node:http and any Fetch-API server.",
   "license": "MIT",
   "type": "module",

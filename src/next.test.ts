@@ -13,6 +13,7 @@ function proxyWith(check: SessionCheck, options?: Parameters<typeof oidcProxy>[1
   const auth: OidcAuth = {
     config,
     loginPath: (next) => (next && next !== '/' ? `/auth/login?next=${encodeURIComponent(next)}` : '/auth/login'),
+    endSessionCookies: () => [],
     async handle(request) {
       seen.push(request.url);
       const path = new URL(request.url).pathname;

@@ -27,12 +27,14 @@ export interface Provider {
         codeVerifier: string;
         codeChallenge: string;
     }>;
+    /** `prompt: 'none'` asks for an answer without showing anything: signed in already, or an error. */
     authorizationUrl(p: {
         redirectUri: string;
         scope: string;
         state: string;
         nonce: string;
         codeChallenge: string;
+        prompt?: 'none';
     }): Promise<string>;
     /** Throws SignInRefused when the answer fails a check; anything else means "could not ask". */
     exchange(callbackUrl: URL, checks: {
