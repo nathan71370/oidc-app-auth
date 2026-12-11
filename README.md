@@ -1,8 +1,16 @@
+<div align="center">
+
 # oidc-app-auth
 
-Sign-in for small self-hosted web apps through **any OpenID Connect provider**
-(Authentik, Keycloak, Authelia, Pocket ID, Zitadel…). Three routes and an
-encrypted session cookie; no database, no session store.
+**Sign-in for small self-hosted web apps, through any OpenID Connect provider.**
+
+Authentik, Keycloak, Authelia, Pocket ID, Zitadel… Three routes and an encrypted session cookie; no database, no session store.
+
+[![MIT license](https://img.shields.io/badge/license-MIT-black)](LICENSE)
+
+<a href="https://buymeacoffee.com/AzRoDoRzA"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
+
+</div>
 
 It is a thin layer over [`openid-client`](https://github.com/panva/openid-client)
 (the certified library): authorization code flow with PKCE, state and nonce,
@@ -195,6 +203,12 @@ npm install
 npm test          # node --test, TypeScript run directly (Node ≥ 22.18)
 npm run build     # writes dist/
 ```
+
+## Support
+
+oidc-app-auth is free and stays that way. If it is useful to you, you can buy me a coffee.
+
+<a href="https://buymeacoffee.com/AzRoDoRzA"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48"></a>
 
 ## License
 
