@@ -1,4 +1,4 @@
-import { unavailableHtml } from "./pages.js";
+import { unavailableHtml } from './pages.js';
 const USER = 'oidcUser';
 const TOKEN = 'oidcAccessToken';
 /** The signed-in person, or undefined on a public path visited anonymously. */

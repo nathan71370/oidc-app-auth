@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server.js';
-import { cookieHeaderAfter, unavailableHtml } from "./pages.js";
+import { cookieHeaderAfter, unavailableHtml } from './pages.js';
 // Inside a container the request URL names the listening address, not the public one.
 const publicRequest = (auth, request) => {
     const url = new URL(request.url);

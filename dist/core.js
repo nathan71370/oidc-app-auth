@@ -1,5 +1,5 @@
-import { GrantRefused, openidProvider, SignInRefused } from "./provider.js";
-import { sealer } from "./seal.js";
+import { GrantRefused, openidProvider, SignInRefused } from './provider.js';
+import { sealer } from './seal.js';
 const TX_MAX_AGE = 600;
 const COOKIE_LIMIT = 3900;
 /** How long the answer to a renewal is reused for requests still carrying the old cookie. */

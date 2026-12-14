@@ -1,4 +1,4 @@
-import { unavailableHtml } from "./pages.js";
+import { unavailableHtml } from './pages.js';
 /** The request as the package reads it: public address, method and headers (bodies are never read). */
 export function toRequest(auth, req) {
     const headers = new Headers();
