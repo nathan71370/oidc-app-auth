@@ -194,6 +194,21 @@ export function createOidcAuth(options) {
         }
         return redirect(to ?? '/', 303, [clear(SESSION)]);
     }
+    async function account(url) {
+        let to = null;
+        try {
+            to = (await provider.accountUrl?.()) ?? null;
+        }
+        catch (err) {
+            console.error('[oidc-app-auth] account page: the provider could not be reached:', err);
+        }
+        if (!to)
+            return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } });
+        const target = new URL(to);
+        // Where the provider's page links back to: always this app, never a value taken as is.
+        target.searchParams.set('back', new URL(localPath(url.searchParams.get('next')), config.appUrl).href);
+        return redirect(target.href, 302, []);
+    }
     return {
         config,
         loginPath(next, pathOptions) {
@@ -204,6 +219,9 @@ export function createOidcAuth(options) {
             return query.length ? `/auth/login?${query.join('&')}` : '/auth/login';
         },
         endSessionCookies: () => [clear(SESSION)],
+        accountPath(next) {
+            return next && localPath(next) !== '/' ? `/auth/account?next=${encodeURIComponent(localPath(next))}` : '/auth/account';
+        },
         async handle(request) {
             const url = new URL(request.url);
             if (url.pathname === '/auth/login')
@@ -212,6 +230,8 @@ export function createOidcAuth(options) {
                 return callback(request, url);
             if (url.pathname === '/auth/logout')
                 return logout(request);
+            if (url.pathname === '/auth/account')
+                return account(url);
             return null;
         },
         async check(request) {

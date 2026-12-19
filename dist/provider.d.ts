@@ -49,6 +49,18 @@ export interface Provider {
         idToken?: string;
         postLogoutRedirectUri: string;
     }): Promise<string | null>;
+    /**
+     * The page where a signed-in person manages their own account at the provider, or null when
+     * it announces none. Optional: a provider written before this existed simply has no such page.
+     */
+    accountUrl?(): Promise<string | null>;
 }
+/**
+ * The `account_endpoint` of a provider's metadata, when it can be trusted as a link target.
+ * The field is not part of OpenID Connect Discovery: providers that have such a page may
+ * announce it, the others do not. Kept only when it is on the issuer's own origin, so the
+ * metadata cannot turn `/auth/account` into a redirect to somewhere else.
+ */
+export declare function accountEndpoint(metadata: Record<string, unknown>, issuer: string): string | null;
 /** The provider at `config.issuer`. Its metadata is read on first use and kept. */
 export declare function openidProvider(config: OidcAppConfig): Provider;

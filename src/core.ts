@@ -23,7 +23,7 @@ export type SessionCheck =
 
 export interface OidcAuth {
   config: OidcAppConfig;
-  /** Serves `/auth/login`, `/auth/callback` and `/auth/logout`; null for any other path. */
+  /** Serves `/auth/login`, `/auth/callback`, `/auth/logout` and `/auth/account`; null for any other path. */
   handle(request: Request): Promise<Response | null>;
   /** Who is making this request. */
   check(request: Request): Promise<SessionCheck>;
@@ -32,6 +32,11 @@ export interface OidcAuth {
    * provider shows nothing: the person comes back signed in, or simply comes back.
    */
   loginPath(next?: string, options?: { silent?: boolean }): string;
+  /**
+   * Address of the provider's account page for the signed-in person (profile, sign-in methods),
+   * coming back to `next` (a path of this app). A 404 when the provider announces no such page.
+   */
+  accountPath(next?: string): string;
   /**
    * The `Set-Cookie` line(s) that end this app's own session, without contacting the provider:
    * for an app that must refuse a signed-in person after the fact.
@@ -265,6 +270,20 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
     return redirect(to ?? '/', 303, [clear(SESSION)]);
   }
 
+  async function account(url: URL): Promise<Response> {
+    let to: string | null = null;
+    try {
+      to = (await provider.accountUrl?.()) ?? null;
+    } catch (err) {
+      console.error('[oidc-app-auth] account page: the provider could not be reached:', err);
+    }
+    if (!to) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } });
+    const target = new URL(to);
+    // Where the provider's page links back to: always this app, never a value taken as is.
+    target.searchParams.set('back', new URL(localPath(url.searchParams.get('next')), config.appUrl).href);
+    return redirect(target.href, 302, []);
+  }
+
   return {
     config,
     loginPath(next, pathOptions) {
@@ -275,12 +294,16 @@ export function createOidcAuth(options: OidcAuthOptions): OidcAuth {
       return query.length ? `/auth/login?${query.join('&')}` : '/auth/login';
     },
     endSessionCookies: () => [clear(SESSION)],
+    accountPath(next) {
+      return next && localPath(next) !== '/' ? `/auth/account?next=${encodeURIComponent(localPath(next))}` : '/auth/account';
+    },
 
     async handle(request) {
       const url = new URL(request.url);
       if (url.pathname === '/auth/login') return login(url);
       if (url.pathname === '/auth/callback') return callback(request, url);
       if (url.pathname === '/auth/logout') return logout(request);
+      if (url.pathname === '/auth/account') return account(url);
       return null;
     },
 

@@ -15,6 +15,7 @@ async function serverWith(check: SessionCheck, options?: Parameters<typeof nodeA
     config,
     loginPath: (next) => (next && next !== '/' ? `/auth/login?next=${encodeURIComponent(next)}` : '/auth/login'),
     endSessionCookies: () => [],
+    accountPath: () => '/auth/account',
     async handle(request) {
       seen.push(request.url);
       if (new URL(request.url).pathname !== '/auth/callback') return null;

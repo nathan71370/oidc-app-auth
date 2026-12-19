@@ -587,3 +587,53 @@ test('endSessionCookies ends the session of this app only', async () => {
   const local = setup({}, { appUrl: 'http://localhost:3000', redirectUri: 'http://localhost:3000/auth/callback' });
   assert.deepEqual(local.auth.endSessionCookies(), ['app_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax']);
 });
+
+// --- /auth/account: the provider's own account page ---
+
+const accountProvider = { async accountUrl() { return 'https://id.example.com/account'; } };
+
+test('/auth/account sends to the provider’s account page, with the way back to this app', async () => {
+  const { auth } = setup(accountProvider);
+  const res = await auth.handle(new Request('https://notes.example.com/auth/account?next=/library?tab=2'));
+  assert.equal(res!.status, 302);
+  assert.equal(res!.headers.get('cache-control'), 'no-store');
+  const to = new URL(res!.headers.get('location')!);
+  assert.equal(to.origin + to.pathname, 'https://id.example.com/account');
+  assert.equal(to.searchParams.get('back'), 'https://notes.example.com/library?tab=2');
+});
+
+test('/auth/account without next comes back to the root of the app', async () => {
+  const { auth } = setup(accountProvider);
+  const res = await auth.handle(new Request('https://notes.example.com/auth/account'));
+  assert.equal(new URL(res!.headers.get('location')!).searchParams.get('back'), 'https://notes.example.com/');
+});
+
+test('/auth/account never carries a foreign way back', async () => {
+  const { auth } = setup(accountProvider);
+  for (const next of ['//evil.example', 'https://evil.example/', '/\\evil.example', 'javascript:alert(1)']) {
+    const res = await auth.handle(new Request(`https://notes.example.com/auth/account?next=${encodeURIComponent(next)}`));
+    assert.equal(new URL(res!.headers.get('location')!).searchParams.get('back'), 'https://notes.example.com/', next);
+  }
+});
+
+test('/auth/account keeps a query the provider’s address already has', async () => {
+  const { auth } = setup({ async accountUrl() { return 'https://id.example.com/realms/home/account?referrer=app'; } });
+  const to = new URL((await auth.handle(new Request('https://notes.example.com/auth/account')))!.headers.get('location')!);
+  assert.equal(to.searchParams.get('referrer'), 'app');
+  assert.equal(to.searchParams.get('back'), 'https://notes.example.com/');
+});
+
+test('/auth/account is a 404 when the provider announces no account page, or cannot be asked', async () => {
+  for (const over of [{}, { async accountUrl() { return null; } }, { async accountUrl(): Promise<string | null> { throw new Error('down'); } }]) {
+    const { auth } = setup(over);
+    const res = await auth.handle(new Request('https://notes.example.com/auth/account'));
+    assert.equal(res!.status, 404);
+  }
+});
+
+test('accountPath builds the link an app shows', () => {
+  const { auth } = setup();
+  assert.equal(auth.accountPath(), '/auth/account');
+  assert.equal(auth.accountPath('/library?tab=2'), `/auth/account?next=${encodeURIComponent('/library?tab=2')}`);
+  assert.equal(auth.accountPath('//evil.example'), '/auth/account');
+});

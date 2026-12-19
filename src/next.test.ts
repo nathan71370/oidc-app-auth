@@ -14,6 +14,7 @@ function proxyWith(check: SessionCheck, options?: Parameters<typeof oidcProxy>[1
     config,
     loginPath: (next) => (next && next !== '/' ? `/auth/login?next=${encodeURIComponent(next)}` : '/auth/login'),
     endSessionCookies: () => [],
+    accountPath: () => '/auth/account',
     async handle(request) {
       seen.push(request.url);
       const path = new URL(request.url).pathname;

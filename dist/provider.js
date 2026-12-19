@@ -13,6 +13,31 @@ export class GrantRefused extends Error {
         super('refresh token refused');
     }
 }
+/**
+ * The `account_endpoint` of a provider's metadata, when it can be trusted as a link target.
+ * The field is not part of OpenID Connect Discovery: providers that have such a page may
+ * announce it, the others do not. Kept only when it is on the issuer's own origin, so the
+ * metadata cannot turn `/auth/account` into a redirect to somewhere else.
+ */
+export function accountEndpoint(metadata, issuer) {
+    const raw = metadata.account_endpoint;
+    if (typeof raw !== 'string' || raw === '')
+        return null;
+    let url;
+    let home;
+    try {
+        url = new URL(raw);
+        home = new URL(issuer);
+    }
+    catch {
+        return null;
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:')
+        return null;
+    if (url.username || url.password)
+        return null;
+    return url.origin === home.origin ? url.href : null;
+}
 function toTokenSet(tokens) {
     return {
         accessToken: tokens.access_token,
@@ -95,6 +120,9 @@ export function openidProvider(config) {
                     throw new GrantRefused();
                 throw err;
             }
+        },
+        async accountUrl() {
+            return accountEndpoint((await server()).serverMetadata(), config.issuer);
         },
         async endSessionUrl(p) {
             const configuration = await server();

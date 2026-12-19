@@ -29,7 +29,7 @@ export type SessionCheck =
 };
 export interface OidcAuth {
     config: OidcAppConfig;
-    /** Serves `/auth/login`, `/auth/callback` and `/auth/logout`; null for any other path. */
+    /** Serves `/auth/login`, `/auth/callback`, `/auth/logout` and `/auth/account`; null for any other path. */
     handle(request: Request): Promise<Response | null>;
     /** Who is making this request. */
     check(request: Request): Promise<SessionCheck>;
@@ -40,6 +40,11 @@ export interface OidcAuth {
     loginPath(next?: string, options?: {
         silent?: boolean;
     }): string;
+    /**
+     * Address of the provider's account page for the signed-in person (profile, sign-in methods),
+     * coming back to `next` (a path of this app). A 404 when the provider announces no such page.
+     */
+    accountPath(next?: string): string;
     /**
      * The `Set-Cookie` line(s) that end this app's own session, without contacting the provider:
      * for an app that must refuse a signed-in person after the fact.

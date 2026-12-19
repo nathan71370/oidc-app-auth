@@ -39,6 +39,33 @@ export interface Provider {
   /** Throws GrantRefused on `invalid_grant`; anything else means "could not ask". */
   refresh(refreshToken: string): Promise<TokenSet>;
   endSessionUrl(p: { idToken?: string; postLogoutRedirectUri: string }): Promise<string | null>;
+  /**
+   * The page where a signed-in person manages their own account at the provider, or null when
+   * it announces none. Optional: a provider written before this existed simply has no such page.
+   */
+  accountUrl?(): Promise<string | null>;
+}
+
+/**
+ * The `account_endpoint` of a provider's metadata, when it can be trusted as a link target.
+ * The field is not part of OpenID Connect Discovery: providers that have such a page may
+ * announce it, the others do not. Kept only when it is on the issuer's own origin, so the
+ * metadata cannot turn `/auth/account` into a redirect to somewhere else.
+ */
+export function accountEndpoint(metadata: Record<string, unknown>, issuer: string): string | null {
+  const raw = metadata.account_endpoint;
+  if (typeof raw !== 'string' || raw === '') return null;
+  let url: URL;
+  let home: URL;
+  try {
+    url = new URL(raw);
+    home = new URL(issuer);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password) return null;
+  return url.origin === home.origin ? url.href : null;
 }
 
 type Tokens = oidc.TokenEndpointResponse & oidc.TokenEndpointResponseHelpers;
@@ -124,6 +151,9 @@ export function openidProvider(config: OidcAppConfig): Provider {
         if (oauthError(err) === 'invalid_grant') throw new GrantRefused();
         throw err;
       }
+    },
+    async accountUrl() {
+      return accountEndpoint((await server()).serverMetadata() as Record<string, unknown>, config.issuer);
     },
     async endSessionUrl(p) {
       const configuration = await server();

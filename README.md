@@ -147,6 +147,23 @@ It suits a public page that wants to recognise its regulars. Send a visitor
 there once only (remember the attempt in a cookie or a query parameter), or a
 visitor who is not signed in would be sent back and forth forever.
 
+## Account page
+
+`GET /auth/account?next=/path` (built by `auth.accountPath('/path')`) sends
+the person to the provider's own account page, where they change what belongs
+to the provider: profile, photo, sign-in methods. The address carries
+`back=<this app>/path`, so that page can offer a link back.
+
+It works with a provider that announces such a page as `account_endpoint` in
+its discovery document. That field is not part of OpenID Connect Discovery;
+it is used only when it is on the issuer's own origin. With any other
+provider the route answers 404: show the link only where you know it leads
+somewhere.
+
+```html
+<a href="/auth/account">My account</a>
+```
+
 ## Options
 
 `createOidcAuth({ config, … })` also takes:
