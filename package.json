@@ -53,8 +53,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "hono": "^5.0.2",
-    "next": "^16.0.0",
+    "hono": "^5.0.3",
+    "next": "^16.5.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "^7.0.2"
